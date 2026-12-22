@@ -49,6 +49,6 @@ node --test
 
 網址加 `?cpu` 可以改用 CPU 做姿勢偵測，加 `?debug` 會開放 `window.__airkick`。
 
-網站由 `gh-pages` 分支發布。
+網站由 `main` 分支發布。
 
 第三方元件：[Three.js](https://threejs.org)（MIT）、[MediaPipe](https://github.com/google-ai-edge/mediapipe)（Apache 2.0），都放在 `vendor/`。
