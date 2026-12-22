@@ -4,18 +4,20 @@
 // 1. find the face (also small ones, by looking again at parts of the photo)
 // 2. turn the head upright and crop around it
 // 3. cut the person out of the background and drop everything below the jaw
-const BASE = new URL('../vendor/mediapipe/', import.meta.url).href;
+import { loadFiles } from './download.js';
+
 const MAX_SIDE = 1600, SIZE = 384;
 
-async function build() {
-  const { FaceLandmarker, ImageSegmenter } = await import('../vendor/mediapipe/vision_bundle.mjs');
-  const fileset = { wasmLoaderPath: BASE + 'vision_wasm_internal.js', wasmBinaryPath: BASE + 'vision_wasm_internal.wasm' };
+async function build(onProgress) {
+  const [{ FaceLandmarker, ImageSegmenter }, { fileset, models: [face, cut] }] = await Promise.all([
+    import('../vendor/mediapipe/vision_bundle.mjs'), loadFiles(['face_landmarker.task', 'selfie_segmenter.tflite'], onProgress),
+  ]);
   const finder = await FaceLandmarker.createFromOptions(fileset, {
-    baseOptions: { modelAssetPath: BASE + 'face_landmarker.task', delegate: 'CPU' },
+    baseOptions: { modelAssetBuffer: face, delegate: 'CPU' },
     runningMode: 'IMAGE', numFaces: 6, minFaceDetectionConfidence: 0.4,
   });
   const cutter = await ImageSegmenter.createFromOptions(fileset, {
-    baseOptions: { modelAssetPath: BASE + 'selfie_segmenter.tflite', delegate: 'CPU' },
+    baseOptions: { modelAssetBuffer: cut, delegate: 'CPU' },
     runningMode: 'IMAGE', outputConfidenceMasks: true, outputCategoryMask: false,
   });
   // The outline comes as unordered pairs; walk them into a loop.
@@ -134,8 +136,8 @@ function cutOut({ cutter }, photo, face) {
 }
 
 /** Every head in the photo, biggest first, as transparent canvases. */
-export async function headsFrom(file) {
-  const photo = await open(file), t = await build();
+export async function headsFrom(file, onProgress) {
+  const photo = await open(file), t = await build(onProgress);
   try { return findFaces(t, photo).map((f) => cutOut(t, photo, f)); }
   finally { t.finder.close(); t.cutter.close(); } // the game needs the memory more
 }

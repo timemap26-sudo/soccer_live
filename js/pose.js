@@ -1,26 +1,7 @@
 // Camera stream + on-device body tracking (MediaPipe Pose Landmarker).
-const BASE = new URL('../vendor/mediapipe/', import.meta.url).href;
-const FILES = { wasm: ['vision_wasm_internal.wasm', 13793926], model: ['pose_landmarker_lite.task', 5777746] };
+import { loadFiles } from './download.js';
 
 const BONES = [[11, 12], [11, 13], [13, 15], [12, 14], [14, 16], [11, 23], [12, 24], [23, 24], [23, 25], [25, 27], [24, 26], [26, 28], [27, 31], [28, 32]];
-
-async function download(onProgress) {
-  const total = FILES.wasm[1] + FILES.model[1];
-  let done = 0;
-  const get = async (name) => {
-    const res = await fetch(BASE + name);
-    if (!res.ok) throw new Error(`${name}: HTTP ${res.status}`);
-    const reader = res.body.getReader(), parts = [];
-    for (;;) {
-      const { done: end, value } = await reader.read();
-      if (end) break;
-      parts.push(value); done += value.length;
-      onProgress(Math.min(1, done / total));
-    }
-    return new Blob(parts, { type: name.endsWith('.wasm') ? 'application/wasm' : 'application/octet-stream' });
-  };
-  return Promise.all([get(FILES.wasm[0]), get(FILES.model[0])]);
-}
 
 export class Tracker {
   constructor(video) {
@@ -64,9 +45,9 @@ export class Tracker {
   }
 
   async build(onProgress) {
-    const [{ PoseLandmarker }, [wasm, model]] = await Promise.all([import('../vendor/mediapipe/vision_bundle.mjs'), download(onProgress)]);
-    const fileset = { wasmLoaderPath: BASE + 'vision_wasm_internal.js', wasmBinaryPath: URL.createObjectURL(wasm) };
-    const modelAssetBuffer = new Uint8Array(await model.arrayBuffer());
+    const [{ PoseLandmarker }, { fileset, models: [modelAssetBuffer] }] = await Promise.all([
+      import('../vendor/mediapipe/vision_bundle.mjs'), loadFiles(['pose_landmarker_lite.task'], onProgress),
+    ]);
     const make = (delegate) => PoseLandmarker.createFromOptions(fileset, {
       baseOptions: { modelAssetBuffer: modelAssetBuffer.slice(), delegate },
       runningMode: 'VIDEO', numPoses: 1,
