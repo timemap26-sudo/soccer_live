@@ -62,6 +62,7 @@ node --test
 | `js/punch.js` | 從身體關節點判斷揮拳、防守、閃躲 |
 | `js/fight.js` | 拳擊規則與對手行為 |
 | `js/face.js` | 在照片裡找頭並去背 |
+| `js/download.js` | 下載辨識模型，停住會自動重試 |
 | `js/ring.js` | 拳擊台、對手、手套 |
 | `js/pose.js` | 相機與 MediaPipe 姿勢偵測 |
 | `js/scene.js` | Three.js 球場 |

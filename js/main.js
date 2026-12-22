@@ -106,10 +106,12 @@ $('faceFile').onchange = async (e) => {
   const run = ++faceRun;
   $('faceBox').classList.add('busy');
   $('facePick').hidden = true;
-  faceText('正在照片裡找頭…第一次要多等一下。');
+  faceText('正在照片裡找頭…');
   try {
     const { headsFrom } = await import('./face.js');
-    const heads = await headsFrom(file);
+    const heads = await headsFrom(file, (p) => {
+      if (run === faceRun) faceText(p < 1 ? `第一次使用，正在下載辨識工具 ${Math.floor(p * 100)}%` : '正在照片裡找頭…');
+    });
     if (run !== faceRun) return;
     if (!heads.length) { faceText('這張照片找不到臉。換一張正面、清楚一點的。'); return; }
     chooseFace(heads[0]);
