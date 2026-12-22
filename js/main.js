@@ -2,6 +2,8 @@ import { Stadium } from './scene.js';
 import { Shot, Keeper, GOAL } from './physics.js';
 import { KickDetector, SENSITIVITY } from './kick.js';
 import { Tracker } from './pose.js';
+import { PunchDetector } from './punch.js';
+import { Fight, FIGHT_SECONDS } from './fight.js';
 import { play, unlock, setMuted } from './audio.js';
 
 const $ = (id) => document.getElementById(id);
@@ -9,6 +11,7 @@ const picked = (name) => document.querySelector(`input[name=${name}]:checked`).v
 const store = {
   get: (k) => { try { return localStorage.getItem('airkick.' + k); } catch { return null; } },
   set: (k, v) => { try { localStorage.setItem('airkick.' + k, v); } catch { /* private mode */ } },
+  del: (k) => { try { localStorage.removeItem('airkick.' + k); } catch { /* private mode */ } },
 };
 
 const PK_SHOTS = 5, RUSH_SECONDS = 60;
@@ -18,11 +21,24 @@ const HINTS = {
   head: '頭沒入鏡，再退後一步',
   side: '往中間站一點',
   far: '太遠了，靠近一點',
+  near: '太近了，再退後一步',
+};
+const COPY = {
+  kick: {
+    lead: '把 iPad 立起來，退後幾步，真的踢一腳。', cam: '開啟相機，用腳踢', sens: '踢球感應', still: '很好，雙腳站穩別動',
+    steps: ['iPad 直立放在桌上或椅子上，螢幕朝向你。', '退後 2 到 3 公尺，讓頭和腳都入鏡。', '清空腳邊的東西。只踢空氣，不要踢真的球。'],
+  },
+  box: {
+    lead: '把 iPad 立起來，退後幾步，對空氣揮拳。', cam: '開啟相機，用拳頭打', sens: '揮拳感應', still: '很好，舉起雙拳擋在臉前',
+    steps: ['iPad 直立放在桌上，和胸口差不多高。', '退後 2 公尺，讓頭到腰都入鏡。伸直手也碰不到任何人和東西。', '揮拳攻擊，收拳舉手是防守，身體往旁邊倒是閃躲。'],
+  },
 };
 
 const stadium = new Stadium($('stage'));
 const tracker = new Tracker($('cam'));
-const detector = new KickDetector();
+const kicker = new KickDetector(), boxer = new PunchDetector();
+let detector = kicker;        // whichever the chosen game listens to
+const boxing = () => picked('mode') === 'box';
 const keeper = new Keeper('easy');
 
 let screen = 'menu';
@@ -39,11 +55,17 @@ function show(name) {
 // ---------- menu ----------
 
 function refreshMenu() {
-  const rush = picked('mode') === 'rush';
+  const rush = picked('mode') === 'rush', box = boxing(), copy = COPY[box ? 'box' : 'kick'];
+  detector = box ? boxer : kicker;
+  stadium.setBoxing(box);
+  $('lead').textContent = copy.lead;
+  $('playCam').textContent = copy.cam;
+  $('sensLegend').textContent = copy.sens;
+  $('steps').replaceChildren(...copy.steps.map((t) => Object.assign(document.createElement('li'), { textContent: t })));
   document.querySelector('.menu-body').classList.toggle('rush', rush);
-  const b = store.get(rush ? 'rush' : 'pk.' + picked('level'));
-  $('best').textContent = b ? `最佳紀錄：${b}${rush ? ' 分' : ` / ${PK_SHOTS} 球`}` : '';
-  stadium.showKeeper(!rush);
+  const b = store.get(rush ? 'rush' : (box ? 'box.' : 'pk.') + picked('level'));
+  $('best').textContent = !b ? '' : box ? `最快擊倒：${b} 秒` : `最佳紀錄：${b}${rush ? ' 分' : ` / ${PK_SHOTS} 球`}`;
+  stadium.showKeeper(!rush && !box);
   if (screen === 'menu') stadium.frameBeside(document.querySelector('.menu-body'));
 }
 for (const name of ['mode', 'level', 'sens']) {
@@ -52,11 +74,71 @@ for (const name of ['mode', 'level', 'sens']) {
   if (el) el.checked = true;
   document.querySelectorAll(`input[name=${name}]`).forEach((r) => r.addEventListener('change', () => {
     store.set('pick.' + name, r.value);
-    if (name === 'sens') detector.sensitivity = SENSITIVITY[r.value];
+    if (name === 'sens') kicker.sensitivity = boxer.sensitivity = SENSITIVITY[r.value];
     else refreshMenu();
   }));
 }
-detector.sensitivity = SENSITIVITY[picked('sens')];
+kicker.sensitivity = boxer.sensitivity = SENSITIVITY[picked('sens')];
+
+// ---------- the opponent's face ----------
+
+function wearFace(img) {
+  stadium.setFace(img);
+  $('facePic').replaceChildren(...(img ? [img] : []));
+  $('facePic').classList.toggle('none', !img);
+  $('faceOff').hidden = !img;
+  $('faceAdd').textContent = img ? '換照片' : '選照片';
+}
+function faceText(t) { $('faceText').textContent = t; }
+const FACE_HELP = '放一張照片，對手就會換成那張臉。', FACE_ON = '對手已經換上這張臉。';
+
+function chooseFace(head) {
+  wearFace(head);
+  faceText(FACE_ON);
+  store.set('face', head.toDataURL('image/png'));
+}
+
+let faceRun = 0;
+$('faceFile').onchange = async (e) => {
+  const file = e.target.files[0];
+  e.target.value = ''; // so the same photo can be picked again
+  if (!file) return;
+  const run = ++faceRun;
+  $('faceBox').classList.add('busy');
+  $('facePick').hidden = true;
+  faceText('正在照片裡找頭…第一次要多等一下。');
+  try {
+    const { headsFrom } = await import('./face.js');
+    const heads = await headsFrom(file);
+    if (run !== faceRun) return;
+    if (!heads.length) { faceText('這張照片找不到臉。換一張正面、清楚一點的。'); return; }
+    chooseFace(heads[0]);
+    if (heads.length > 1) {
+      faceText('找到好幾個人，選一個當對手。');
+      $('facePick').hidden = false;
+      $('facePick').replaceChildren(...heads.map((h, i) => {
+        const b = document.createElement('button'), c = document.createElement('canvas');
+        c.width = h.width; c.height = h.height; c.getContext('2d').drawImage(h, 0, 0);
+        b.setAttribute('aria-label', `第 ${i + 1} 個人`);
+        b.setAttribute('aria-pressed', i === 0);
+        b.append(c);
+        b.onclick = () => { chooseFace(h); for (const o of $('facePick').children) o.setAttribute('aria-pressed', o === b); };
+        return b;
+      }));
+    }
+  } catch (err) {
+    console.error(err);
+    if (run === faceRun) faceText(err.name === 'EncodingError' ? '打不開這個檔案，換一張照片試試。' : '沒有成功，檢查網路後再試一次。');
+  } finally {
+    if (run === faceRun) { $('faceBox').classList.remove('busy'); refreshMenu(); }
+  }
+};
+$('faceOff').onclick = () => { faceRun++; wearFace(null); store.del('face'); $('facePick').hidden = true; faceText(FACE_HELP); refreshMenu(); };
+if (store.get('face')) {
+  const img = new Image();
+  img.onload = () => { if (!faceRun) { wearFace(img); faceText(FACE_ON); } };
+  img.src = store.get('face');
+}
 
 $('playTouch').onclick = () => { unlock(); startGame('touch'); };
 $('playCam').onclick = () => { unlock(); openSetup(); };
@@ -112,8 +194,10 @@ $('flip').onclick = async () => {
   openSetup();
 };
 
+const dots = () => (detector === boxer ? [15, 16] : [27, 28]);
+
 function setupFrame(t) {
-  tracker.draw($('preview'));
+  tracker.draw($('preview'), { dots: dots() });
   if (!tracker.landmarker || setupFailed) return;
   const { ok, reason } = detector.body;
   const good = ok && detector.ready;
@@ -123,7 +207,7 @@ function setupFrame(t) {
     if (setupOk && t - lastGood < 450) return;
     setupOk = 0;
     $('count').hidden = true;
-    hint(ok ? '很好，雙腳站穩別動' : HINTS[reason]);
+    hint(ok ? COPY[detector === boxer ? 'box' : 'kick'].still : HINTS[reason]);
     return;
   }
   lastGood = t;
@@ -156,7 +240,11 @@ function newTargets(keep = []) {
 
 function startGame(how) {
   input = how;
-  const mode = picked('mode');
+  const mode = picked('mode'), box = mode === 'box';
+  for (const [id, off] of [['bars', !box], ['board', box]]) $(id).hidden = off;
+  $('hud').classList.toggle('box', box);
+  $('cue').textContent = '';
+  if (box) return startFight();
   keeper.level = new Keeper(picked('level')).level;
   game = {
     mode, level: picked('level'), score: 0, streak: 0, shots: [], left: RUSH_SECONDS,
@@ -178,6 +266,124 @@ function startGame(how) {
   nextBall();
 }
 
+// ---------- boxing ----------
+
+function startFight() {
+  const fight = new Fight(picked('level'));
+  // The first bell rings after a moment to settle into the stance.
+  game = { mode: 'box', level: picked('level'), fight, shots: [], phase: 'intro', phaseT: 0, over: false, dodge: 0, dodgeT: 0, holding: false, score: 0 };
+  tracker.paused = false;
+  stadium.fight = null;
+  stadium.ring3d.reset();
+  stadium.setTargets([]);
+  showBars();
+  $('fightClock').textContent = FIGHT_SECONDS;
+  $('fightClock').classList.remove('low');
+  $('clock').hidden = true;
+  $('hud').classList.remove('ouch');
+  show('play');
+  keepAwake();
+  setCall('準備', '');
+}
+
+function showBars() {
+  const f = game.fight;
+  $('meBar').style.transform = `scaleX(${f.me / 100})`;
+  $('foeBar').style.transform = `scaleX(${f.foe / f.level.hp})`;
+}
+
+/** What the player's body (or finger) is doing right now. */
+function stance() {
+  if (input === 'touch') return { guard: game.holding, lean: game.dodge };
+  return { guard: boxer.guard, lean: boxer.lean };
+}
+
+function throwPunch(p) {
+  const g = game;
+  if (!g || g.mode !== 'box' || g.phase !== 'fight' || g.over) return;
+  const r = g.fight.punch(p);
+  if (!r) return;
+  const landed = r.type !== 'cover';
+  stadium.ring3d.swing(p.side, landed, p.power);
+  if (!landed) { play('block'); setCall('被擋住', 'hit'); return; }
+  play('punch', p.power);
+  stadium.cheer(0.3 + 0.12 * Math.min(5, g.fight.combo));
+  const n = g.fight.combo;
+  setCall(r.type === 'counter' ? '反擊！' : n >= 3 ? `${n} 連擊！` : '命中！', `hit ${r.type === 'counter' || n >= 3 ? 'goal' : ''}`);
+  if (input === 'camera' && (r.type === 'counter' || n >= 3 || p.power > 0.7) && (!g.photoT || performance.now() - g.photoT > 2500) && g.shots.length < 12) {
+    g.photoT = performance.now();
+    g.shots.push({ r: true, damage: r.damage, label: r.type === 'counter' ? '反擊' : n >= 3 ? `${n} 連擊` : '重拳', photo: snapshot() });
+  }
+  showBars();
+}
+
+function tickFight(dt) {
+  const g = game, f = g.fight, before = Math.ceil(f.left);
+  g.phaseT += dt;
+  if ((g.dodgeT -= dt) <= 0) g.dodge = 0;
+  stadium.me = stance();
+  if (g.phase === 'intro') {
+    if (g.phaseT > 1.5) { g.phase = 'fight'; g.phaseT = 0; stadium.fight = f; play('bell'); setCall('開打！', 'goal'); }
+    return;
+  }
+  if (g.phase === 'fight') f.step(dt, stadium.me);
+  const now = Math.ceil(f.left);
+  if (now !== before) {
+    $('fightClock').textContent = now;
+    $('fightClock').classList.toggle('low', now <= 10);
+    if (now <= 5 && now > 0) play('tick');
+  }
+  for (const e of f.events.splice(0)) {
+    if (e.type === 'tell') play('tell');
+    if (e.type === 'dodged') { play('dodge'); setCall('閃過了！', 'hit goal', '快反擊'); }
+    if (e.type === 'blocked') { play('block'); setCall('擋住了', 'hit'); }
+    if (e.type === 'hurt') {
+      play('ouch'); setCall('中拳！', 'hit bad'); stadium.ring3d.hurt(e.side);
+      const h = $('hud'); h.classList.remove('ouch'); void h.offsetWidth; h.classList.add('ouch');
+    }
+    if (e.type === 'end') {
+      g.phase = 'result'; g.phaseT = 0;
+      play('bell');
+      const won = e.result === 'ko' || e.result === 'win';
+      if (won) stadium.cheer(1);
+      setCall({ ko: '擊倒！', win: '時間到', draw: '時間到', lose: '時間到', down: '體力用完了' }[e.result], won ? 'goal' : '');
+    }
+    showBars();
+  }
+  if (g.phase === 'result' && g.phaseT > (f.result === 'ko' ? 3 : 1.8)) finishFight();
+}
+
+function finishFight() {
+  const g = game, f = g.fight, ko = f.result === 'ko';
+  g.over = true;
+  $('call').className = 'call';
+  const secs = Math.max(1, Math.round(FIGHT_SECONDS - f.left)), key = 'box.' + g.level;
+  const best = Number(store.get(key) ?? 0), record = ko && (!best || secs < best);
+  if (record) store.set(key, secs);
+  $('overTitle').textContent = {
+    ko: record && best ? '刷新最快擊倒紀錄！' : '擊倒獲勝！', win: '判定獲勝！', draw: '平手，再戰一場', lose: '差一點，判定落敗', down: '體力用完了，再來一場',
+  }[f.result];
+  $('finalScore').textContent = ko ? secs : f.landed;
+  $('finalUnit').textContent = ko ? '秒擊倒' : '拳命中';
+  $('finalNote').textContent = [`揮出 ${f.thrown} 拳，命中 ${f.landed} 拳`, f.best > 1 ? `最多 ${f.best} 連擊` : '', f.dodged ? `閃過 ${f.dodged} 拳` : ''].filter(Boolean).join('　');
+  showPhotos(g.shots.sort((a, b) => b.damage - a.damage).map((s) => ({ ...s, value: '' })));
+  $('handsHint').hidden = input !== 'camera';
+  show('over');
+}
+
+function showPhotos(list) {
+  $('shots').replaceChildren(...list.filter((s) => s.photo).slice(0, 5).map((s) => {
+    const f = document.createElement('figure'), c = document.createElement('figcaption');
+    f.className = s.r ? 'goal' : '';
+    c.append(...[s.label, s.value].filter((t) => t !== '').map((t) => Object.assign(document.createElement('span'), { textContent: t })));
+    if (s.title) c.title = s.title;
+    f.append(s.photo, c);
+    return f;
+  }));
+}
+
+// ---------- kicking ----------
+
 function nextBall() {
   game.phase = 'ready'; game.phaseT = 0; game.shot = null;
   keeper.reset();
@@ -195,7 +401,7 @@ function setCall(text, cls = '', small = '') {
 }
 
 function strike(kick) {
-  if (!game || game.phase !== 'ready' || game.over) return;
+  if (!game || game.mode === 'box' || game.phase !== 'ready' || game.over) return;
   // The gentlest detected kick should still reach the goal with some life.
   kick = { ...kick, power: Math.max(0.12, kick.power) };
   game.phase = 'flight'; game.phaseT = 0;
@@ -276,20 +482,14 @@ function finish() {
     pk ? '' : `踢了 ${g.shots.length} 球，命中 ${hits} 次`,
     top ? `最快一腳 ${top} km/h` : '',
   ].filter(Boolean).join('　');
-  $('shots').replaceChildren(...g.shots.filter((s) => s.photo).sort((a, b) => (pk ? 0 : b.points - a.points)).slice(0, 5).map((s) => {
-    const f = document.createElement('figure'), c = document.createElement('figcaption');
-    f.className = s.r ? 'goal' : '';
-    c.append(Object.assign(document.createElement('span'), { textContent: pk ? (s.r ? '進球' : '沒進') : `+${s.points}` }), Object.assign(document.createElement('span'), { textContent: s.kmh }));
-    c.title = `${s.kmh} km/h`;
-    f.append(s.photo, c);
-    return f;
-  }));
+  showPhotos(g.shots.sort((a, b) => (pk ? 0 : b.points - a.points)).map((s) => ({ ...s, label: pk ? (s.r ? '進球' : '沒進') : `+${s.points}`, value: s.kmh, title: `${s.kmh} km/h` })));
   $('handsHint').hidden = input !== 'camera';
   show('over');
 }
 
 function goHome() {
   game = null;
+  stadium.fight = null; stadium.me = null; stadium.ring3d.reset();
   setupRun++;
   tracker.closeCamera();
   tracker.paused = false;
@@ -314,12 +514,12 @@ $('mute').onclick = () => {
 // ---------- body input ----------
 
 tracker.onframe = (t) => {
-  let kick = null;
-  if (!tracker.paused) kick = detector.update(t, tracker.landmarks ?? undefined, tracker.world ?? undefined, tracker.aspect);
+  let move = null;
+  if (!tracker.paused) move = detector.update(t, tracker.landmarks ?? undefined, tracker.world ?? undefined, tracker.aspect);
   if (screen === 'setup') setupFrame(t);
   if (screen === 'play') {
     drawBigScreen();
-    if (kick) strike(kick);
+    if (move) (detector === boxer ? throwPunch : strike)(move);
   }
   if (screen === 'over' && t > 0) {
     if (!detector.handsUp) handsSince = 0;
@@ -330,7 +530,7 @@ tracker.onframe = (t) => {
 
 function drawBigScreen() {
   const c = stadium.screenCanvas;
-  tracker.draw(c, { skeleton: !tracker.paused, backdrop: '#14241c' });
+  tracker.draw(c, { skeleton: !tracker.paused, backdrop: '#14241c', dots: dots() });
   stadium.refreshScreen();
 }
 
@@ -361,12 +561,29 @@ const stage = $('stage');
 stage.addEventListener('pointerdown', (e) => {
   if (screen !== 'play' || input !== 'touch') return;
   swipe = [{ x: e.clientX, y: e.clientY, t: e.timeStamp }];
+  if (game?.mode === 'box') { const mine = swipe; setTimeout(() => { if (swipe === mine && game?.mode === 'box' && !game.dodge) game.holding = true; }, 170); }
   try { stage.setPointerCapture(e.pointerId); } catch { /* synthetic pointer */ }
 });
-stage.addEventListener('pointermove', (e) => { swipe?.push({ x: e.clientX, y: e.clientY, t: e.timeStamp }); });
-stage.addEventListener('pointercancel', () => { swipe = null; });
+stage.addEventListener('pointermove', (e) => {
+  swipe?.push({ x: e.clientX, y: e.clientY, t: e.timeStamp });
+  if (swipe && game?.mode === 'box' && !swipe.used) {
+    const dx = e.clientX - swipe[0].x;
+    if (Math.abs(dx) > Math.min(innerWidth, innerHeight) * 0.09) {
+      swipe.used = true;
+      const g = game;
+      g.holding = false; g.dodge = Math.sign(dx); g.dodgeT = 0.8;
+    }
+  }
+});
+stage.addEventListener('pointercancel', () => { swipe = null; if (game) game.holding = false; });
 stage.addEventListener('pointerup', (e) => {
   if (!swipe) return;
+  if (game?.mode === 'box') {
+    // Tap = punch with that side's fist, hold = guard, sideways swipe = dodge.
+    if (!swipe.used && !game.holding) throwPunch({ side: e.clientX < innerWidth / 2 ? 'left' : 'right', power: 0.45 });
+    game.holding = false; swipe = null;
+    return;
+  }
   const end = { x: e.clientX, y: e.clientY, t: e.timeStamp };
   // Only the last quarter second counts, so a slow wind-up is harmless.
   let from = swipe.find((p) => end.t - p.t < 250) ?? swipe[0];
@@ -398,6 +615,21 @@ document.addEventListener('gesturestart', (e) => e.preventDefault());
 function cue() {
   const el = $('cue');
   let text = '', go = false;
+  if (game.mode === 'box') {
+    const f = game.fight;
+    if (game.phase === 'intro') text = input === 'touch' ? '點左右出拳　按住防守　左右滑閃躲' : '舉起雙拳';
+    else if (game.phase === 'fight') {
+      if (input === 'camera' && !boxer.body.ok) text = HINTS[boxer.body.reason] ?? HINTS.none;
+      else if (f.state === 'tell' || f.state === 'strike') text = input === 'touch' ? '左右滑閃躲！' : '側身閃！';
+      else if (f.state === 'open' && f.bonus) { text = '快反擊！'; go = true; }
+      else if (f.covering) text = '他在防守，等一下';
+      else { text = '出拳！'; go = true; }
+    }
+    if (text && el.textContent !== text) el.textContent = text;
+    el.style.top = '';
+    el.className = `cue ${f.state === 'tell' || f.state === 'strike' ? 'warn' : go ? 'go' : ''} ${text ? '' : 'off'}`;
+    return;
+  }
   if (game.phase === 'ready') {
     if (input === 'touch') { text = '從球往球門滑'; go = true; }
     else if (!detector.body.ok) text = HINTS[detector.body.reason] ?? HINTS.none;
@@ -416,6 +648,7 @@ let prev = performance.now(), acc = 0;
 
 function tickGame(dt) {
   const g = game;
+  if (g.mode === 'box') return tickFight(dt);
   g.phaseT += dt;
   if (g.mode === 'rush' && !g.over) {
     const before = Math.ceil(g.left);
@@ -462,4 +695,4 @@ refreshMenu();
 requestAnimationFrame(frame);
 
 // Test hook: ?debug exposes the internals.
-if (new URLSearchParams(location.search).has('debug')) window.__airkick = { strike, tracker, detector, stadium, keeper, get game() { return game; }, get screen() { return screen; } };
+if (new URLSearchParams(location.search).has('debug')) window.__airkick = { strike, throwPunch, tracker, get detector() { return detector; }, stadium, keeper, get game() { return game; }, get screen() { return screen; } };
