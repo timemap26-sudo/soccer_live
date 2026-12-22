@@ -1,5 +1,6 @@
 import * as T from '../vendor/three.min.js';
 import { GOAL, BALL_R } from './physics.js';
+import { Ring } from './ring.js';
 
 const rand = (a, b) => a + Math.random() * (b - a);
 const damp = (a, b, k, dt) => a + (b - a) * (1 - Math.exp(-k * dt));
@@ -40,6 +41,9 @@ export class Stadium {
     this.buildBall();
     this.buildKeeper();
     this.buildConfetti();
+    this.ring3d = new Ring(this.scene);
+    this.boxing = false;
+    this.face = null;
     this.targets = [];
     this.resize();
   }
@@ -51,7 +55,7 @@ export class Stadium {
     // Keep the whole goal in view on tall screens.
     const need = 2 * Math.atan(5.4 / 17.6);
     const vertical = 2 * Math.atan(Math.tan(need / 2) / this.camera.aspect);
-    this.camera.fov = Math.max(39, T.MathUtils.radToDeg(vertical));
+    this.camera.fov = this.boxing ? Math.max(48, Math.min(66, 58 / this.camera.aspect)) : Math.max(39, T.MathUtils.radToDeg(vertical));
     this.camera.updateProjectionMatrix();
     this.frameBeside(this.panel);
   }
@@ -63,7 +67,8 @@ export class Stadium {
     if (!panel) { this.camera.clearViewOffset(); return; }
     const r = panel.getBoundingClientRect();
     if (r.width < w * 0.7) this.camera.setViewOffset(w, h, -r.right / 2, 0, w, h);
-    else this.camera.setViewOffset(w, h, 0, (h - r.top) * 0.7, w, h);
+    // On tall screens the panel sits below: keep the opponent's face in the gap above it.
+    else this.camera.setViewOffset(w, h, 0, this.boxing ? Math.max(0, h * 0.36 - r.top * 0.52) : (h - r.top) * 0.7, w, h);
   }
 
   // ---------- set dressing ----------
@@ -196,11 +201,13 @@ export class Stadium {
   buildGoal() {
     const white = new T.MeshStandardMaterial({ color: 0xffffff, roughness: 0.35 });
     const R = GOAL.post, H = GOAL.height, W = GOAL.half;
+    this.goalParts = [];
     const bar = (len, x, y, rot) => {
       const b = new T.Mesh(new T.CylinderGeometry(R, R, len, 16), white);
       b.position.set(x, y, GOAL.z);
       if (rot) b.rotation.z = Math.PI / 2;
       b.castShadow = true;
+      this.goalParts.push(b);
       this.scene.add(b);
     };
     bar(H + R, -W - R, (H + R) / 2); bar(H + R, W + R, (H + R) / 2); bar(2 * W + 4 * R, 0, H + R, true);
@@ -315,9 +322,11 @@ export class Stadium {
     torso.scale.set(1.15, 1, 0.78);
     add(this.kBody, new T.CapsuleGeometry(0.19, 0.1, 6, 14), shorts, 0, 0.86, 0).scale.set(1.05, 1, 0.8);
     add(this.kBody, new T.CylinderGeometry(0.07, 0.08, 0.12, 10), skin, 0, 1.56, 0);
-    add(this.kBody, new T.SphereGeometry(0.145, 18, 16), skin, 0, 1.72, 0);
-    add(this.kBody, new T.SphereGeometry(0.152, 18, 12, 0, 7, 0, 1.45), hair, 0, 1.745, -0.015);
-    for (const x of [-0.05, 0.05]) add(this.kBody, new T.SphereGeometry(0.018, 8, 8), hair, x, 1.725, 0.135);
+    this.kHead = new T.Group();
+    this.kBody.add(this.kHead);
+    add(this.kHead, new T.SphereGeometry(0.145, 18, 16), skin, 0, 1.72, 0);
+    add(this.kHead, new T.SphereGeometry(0.152, 18, 12, 0, 7, 0, 1.45), hair, 0, 1.745, -0.015);
+    for (const x of [-0.05, 0.05]) add(this.kHead, new T.SphereGeometry(0.018, 8, 8), hair, x, 1.725, 0.135);
     const num = new T.Mesh(new T.PlaneGeometry(0.24, 0.24), new T.MeshBasicMaterial({ transparent: true, map: canvasTexture(128, 128, (g) => {
       g.fillStyle = '#14241c'; g.font = '900 120px "DIN Condensed","Arial Narrow",sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('1', 64, 72);
     }) }));
@@ -377,6 +386,35 @@ export class Stadium {
   }
 
   showKeeper(on) { this.keeper.visible = on; }
+
+  /** Swap the pitch in front of the stands for a boxing ring, or back. */
+  setBoxing(on) {
+    if (this.boxing === on) return;
+    this.boxing = on;
+    this.ring3d.group.visible = on;
+    for (const o of [this.net, this.ball, this.ring, ...this.goalParts]) o.visible = !on;
+    if (on) this.trail.forEach((t) => { t.visible = false; });
+    this.resize();
+  }
+
+  /** Paste a cut-out head (a canvas or image) on the opponents. null = their own heads. */
+  setFace(img) {
+    if (this.face) { this.face.dispose(); this.face = null; }
+    this.kFace?.removeFromParent();
+    this.kHead.visible = !img;
+    let cutout = () => null;
+    if (img) {
+      const map = this.face = new T.CanvasTexture(img);
+      map.colorSpace = T.SRGBColorSpace;
+      map.anisotropy = 8;
+      const material = new T.MeshBasicMaterial({ map, alphaTest: 0.5, side: T.DoubleSide, toneMapped: false });
+      cutout = (h) => new T.Mesh(new T.PlaneGeometry((h * img.width) / img.height, h), material);
+      this.kFace = cutout(0.5);
+      this.kFace.position.set(0, 1.8, 0.13);
+      this.kBody.add(this.kFace);
+    }
+    this.ring3d.setFace(cutout(0.6));
+  }
 
   poseKeeper(p, idle) {
     const t = this.time, bob = idle ? Math.sin(t * 5) * 0.03 : 0, sway = idle ? Math.sin(t * 1.7) * 0.28 : 0;
@@ -444,6 +482,11 @@ export class Stadium {
     this.follow = damp(this.follow, this.followTo, this.followTo ? 2.6 : 5, dt);
 
     const f = this.follow, c = this.camera;
+    if (this.boxing) {
+      this.ring3d.update(dt, c, this.fight, this.me ?? { guard: false, lean: 0 });
+      this.renderer.render(this.scene, c);
+      return;
+    }
     c.position.set(
       Math.sin(this.time * 0.35) * 0.06 + this.ball.position.x * 0.12 * f + rand(-1, 1) * this.shake,
       1.75 + rand(-1, 1) * this.shake, 6.6 - (c.aspect < 1 ? 2 : 4.8) * f);

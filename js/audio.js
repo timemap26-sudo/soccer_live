@@ -51,6 +51,12 @@ const sounds = {
   target: (n) => [0, 1, 2].forEach((i) => tone('triangle', 660 * 1.26 ** i * 1.06 ** n, 660 * 1.26 ** i * 1.06 ** n, 0.18, 0.18, i * 0.06)),
   tick: () => tone('sine', 880, 880, 0.08, 0.14),
   go: () => tone('sine', 1320, 1320, 0.22, 0.18),
+  punch: (p) => { tone('sine', 170, 52, 0.12, 0.45 + p * 0.45); tone('triangle', 420, 180, 0.05, 0.12); },
+  block: () => tone('sine', 210, 130, 0.09, 0.4),
+  ouch: () => tone('sine', 120, 45, 0.24, 0.8),
+  tell: () => tone('sine', 520, 780, 0.12, 0.12),
+  dodge: () => { tone('triangle', 660, 660, 0.1, 0.13); tone('triangle', 990, 990, 0.16, 0.13, 0.07); },
+  bell: () => [0, 0.24].forEach((d) => { tone('sine', 1046, 1042, 0.9, 0.2, d); tone('sine', 2637, 2630, 0.4, 0.06, d); }),
   end: () => { whistle(0, 0.2); whistle(0.28, 0.2); whistle(0.56, 0.6); },
 };
 

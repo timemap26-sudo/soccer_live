@@ -103,7 +103,7 @@ export class Tracker {
   }
 
   /** Mirrored video, whole frame visible, with the tracked skeleton on top. */
-  draw(canvas, { skeleton = true, colour = '#ffd21f', backdrop = '#0d1812' } = {}) {
+  draw(canvas, { skeleton = true, colour = '#ffd21f', backdrop = '#0d1812', dots = [27, 28] } = {}) {
     const g = canvas.getContext('2d'), W = canvas.width, H = canvas.height, v = this.video;
     if (!v.videoWidth) { g.fillStyle = backdrop; g.fillRect(0, 0, W, H); return; }
     const s = Math.min(W / v.videoWidth, H / v.videoHeight), w = v.videoWidth * s, h = v.videoHeight * s;
@@ -121,7 +121,7 @@ export class Tracker {
       for (const [a, b] of BONES) { g.moveTo(...P(a)); g.lineTo(...P(b)); }
       g.stroke();
       g.fillStyle = '#ff4b2b';
-      for (const i of [27, 28]) { g.beginPath(); g.arc(...P(i), u * 2.4, 0, 7); g.fill(); }
+      for (const i of dots) { g.beginPath(); g.arc(...P(i), u * 2.4, 0, 7); g.fill(); }
     }
     g.restore();
   }

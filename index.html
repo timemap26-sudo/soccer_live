@@ -24,23 +24,35 @@
 <main id="menu" class="screen">
   <div class="menu-body">
     <h1>隔空射門</h1>
-    <p class="lead">把 iPad 立起來，退後幾步，真的踢一腳。</p>
+    <p class="lead" id="lead">把 iPad 立起來，退後幾步，真的踢一腳。</p>
     <fieldset class="modes">
       <legend>玩法</legend>
       <label><input type="radio" name="mode" value="pk" checked><span><b>PK 大戰</b><small>5 球對決守門員</small></span></label>
-      <label><input type="radio" name="mode" value="rush"><span><b>60 秒打靶</b><small>連續命中分數加倍</small></span></label>
+      <label><input type="radio" name="mode" value="rush"><span><b>60 秒打靶</b><small>連續命中加倍</small></span></label>
+      <label><input type="radio" name="mode" value="box"><span><b>拳擊賽</b><small>揮拳與閃躲</small></span></label>
     </fieldset>
     <fieldset class="chips" id="levels">
-      <legend>守門員</legend>
+      <legend>對手</legend>
       <label><input type="radio" name="level" value="easy" checked><span>新手</span></label>
       <label><input type="radio" name="level" value="pro"><span>職業</span></label>
       <label><input type="radio" name="level" value="legend"><span>傳奇</span></label>
     </fieldset>
+    <div class="face" id="faceBox">
+      <span class="face-pic none" id="facePic" aria-hidden="true"></span>
+      <div class="face-body">
+        <p id="faceText" role="status">放一張照片，對手就會換成那張臉。</p>
+        <div class="face-pick" id="facePick" hidden></div>
+        <div class="face-actions">
+          <label class="ghost small"><input type="file" id="faceFile" accept="image/*"><span id="faceAdd">選照片</span></label>
+          <button id="faceOff" class="ghost small" hidden>拿掉</button>
+        </div>
+      </div>
+    </div>
     <div class="actions">
       <button id="playCam" class="primary">開啟相機，用腳踢</button>
-      <button id="playTouch" class="ghost">用手指滑動玩</button>
+      <button id="playTouch" class="ghost">用手指玩</button>
     </div>
-    <p class="fine">影像只在這台裝置上處理，不會上傳。</p>
+    <p class="fine">相機影像和照片只留在這台裝置上，不會上傳。</p>
     <p class="best" id="best"></p>
   </div>
 </main>
@@ -52,13 +64,13 @@
     <h2 id="setupTitle">站到鏡頭前</h2>
     <p id="setupHint" class="hint" role="status">正在開啟相機…</p>
     <div id="loadWrap" class="load"><span id="loadBar"></span></div>
-    <ol class="steps">
+    <ol class="steps" id="steps">
       <li>iPad 直立放在桌上或椅子上，螢幕朝向你。</li>
       <li>退後 2 到 3 公尺，讓頭和腳都入鏡。</li>
       <li>清空腳邊的東西。只踢空氣，不要踢真的球。</li>
     </ol>
     <fieldset class="chips">
-      <legend>踢球感應</legend>
+      <legend id="sensLegend">踢球感應</legend>
       <label><input type="radio" name="sens" value="kid"><span>小朋友</span></label>
       <label><input type="radio" name="sens" value="normal" checked><span>一般</span></label>
       <label><input type="radio" name="sens" value="strong"><span>要用力</span></label>
@@ -72,14 +84,19 @@
 </section>
 
 <section id="hud" aria-label="比分">
-  <div class="board">
+  <div class="bars" id="bars" hidden>
+    <div class="bar"><span>你</span><i><b id="meBar"></b></i></div>
+    <div class="fight-clock" id="fightClock">90</div>
+    <div class="bar foe"><span>對手</span><i><b id="foeBar"></b></i></div>
+  </div>
+  <div class="board" id="board">
     <div class="score"><b id="score">0</b><span id="scoreLabel">進球</span></div>
     <div id="dots" class="dots"></div>
   </div>
   <div id="clock" class="clock" hidden>60</div>
   <div id="call" class="call" role="status"></div>
   <div id="cue" class="cue"></div>
-  <div class="corner">
+  <div class="corner" id="corner">
     <button id="mute" aria-label="關閉聲音" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9z"/><path class="wave" d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12"/><path class="cross" d="M16.5 9.5l5 5m0-5l-5 5"/></svg></button>
     <button id="quit" aria-label="離開比賽"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
   </div>
