@@ -6,12 +6,12 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { KickDetector, checkBody } from '../js/kick.js';
 
-const { indices, clips } = JSON.parse(readFileSync(new URL('./fixtures/landmarks.json', import.meta.url)));
+const { indices, clips, natural } = JSON.parse(readFileSync(new URL('./fixtures/landmarks.json', import.meta.url)));
 
-function replay(name, sensitivity = 1) {
+function replay(name, sensitivity = 1, frames = clips[name]) {
   const d = new KickDetector(sensitivity), kicks = [];
   let ready = false, hands = 0;
-  for (const frame of clips[name]) {
+  for (const frame of frames) {
     if (!frame) continue;
     const lm = [], world = [];
     frame[1].forEach(([x, y, visibility, z], i) => { lm[indices[i]] = { x, y, visibility }; world[indices[i]] = { z }; });
@@ -42,4 +42,25 @@ test('both hands up is noticed', () => assert.ok(replay('no_table_hands').hands 
 test('nobody in view', () => {
   assert.equal(checkBody(undefined).reason, 'none');
   assert.equal(new KickDetector().update(0, undefined, undefined, 1.33), null);
+});
+
+// Kicks with random angle, height, speed, wind-up (some pause drawn back), follow-through across the
+// body, weight shift, standing spot and camera position.
+test('direction follows the kick for natural, varied kicks', () => {
+  const err = [];
+  let missed = 0, wrongSide = 0;
+  for (const { angle, frames } of natural) {
+    const end = frames.at(-1);
+    const held = Array.from({ length: 10 }, (_, i) => [end[0] + (i + 1) * 33, end[1]]); // hold the final pose
+    const [k] = replay('', 1, [...frames, ...held]).kicks;
+    if (!k) { missed++; continue; }
+    err.push(Math.abs(Math.max(-1, Math.min(1, angle / 33)) - k.aim));
+    if (Math.abs(angle) > 10 && k.aim * angle <= 0) wrongSide++;
+  }
+  err.sort((a, b) => a - b);
+  const median = err[err.length >> 1];
+  console.log({ kicks: natural.length, missed, wrongSide, median: median.toFixed(2) });
+  assert.ok(median < 0.22, `median error ${median}`);
+  assert.ok(wrongSide <= 1, `${wrongSide} went to the wrong side`);
+  assert.ok(missed <= natural.length * 0.3, `${missed} missed`);
 });
